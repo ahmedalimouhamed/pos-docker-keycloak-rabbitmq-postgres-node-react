@@ -1,0 +1,113 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: pos_postgres
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: pos_user
+      POSTGRES_PASSWORD: pos_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:z
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:z
+    networks:
+      - pos-network
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:22.0.1
+    container_name: pos_keycloak
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: pos_user
+      KC_DB_PASSWORD: pos_password
+      KC_DB_SCHEMA: public
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: true
+      KC_HOSTNAME_STRICT: false
+    command:
+      - start-dev 
+      - --import-realm
+    depends_on:
+      - postgres
+    volumes:
+      - ./keycloak/pos-realm.json:/opt/keycloak/data/import/realm.json:z
+    networks:
+      - pos-network
+    ports:
+      - "8081:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/realms/master || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: pos_rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq:z 
+    networks:
+      - pos-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pos_backend
+    environment:
+      - NODE_ENV=development
+      - DB_HOST=postgres
+      - DB_NAME=pos_system
+      - DB_USER=pos_user
+      - DB_PASSWORD=pos_password
+      - KEYCLOAK_URL=http://keycloak:8080
+      - KEYCLOACK_REALM=pos-realm
+      - KEYCLOACK_CLIENT_ID=pos-frontend
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
+      - FRONTEND_URL=http://localhost:3000
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend:/app:z
+      - /app/node_modules
+    depends_on:
+      - postgres
+      - keycloak
+      - rabbitmq
+    networks:
+      - pos-network
+
+  frontend:
+    build: 
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: pos_frontend
+    ports:
+      - "3000:80"
+    volumes:
+      - ./frontend:/app:z
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - pos-network
+
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  pos-network:
+    driver: bridge
+      
+      
+      
